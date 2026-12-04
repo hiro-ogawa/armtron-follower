@@ -11,11 +11,19 @@
 #define MAESTRO_RX 54
 HardwareSerial MaestroSerial(1);
 
-// --- UI 定数 (constants.h 参照) ---
-
-const int SLOT_W  = SCREEN_W / NUM_SERVOS;
-const int TRACK_H = SCREEN_H - SLIDER_TOP - SLIDER_BOTTOM;
-const int TRACK_Y = SLIDER_TOP;
+// --- UI 定数 ---
+// セット0: ch0=旋回, ch1=左右, ch2=上下
+// セット1: ch3=旋回, ch4=左右, ch5=上下
+#define SET_W        (SCREEN_W / 2)
+#define LEVER_MARGIN 40
+#define TWIST_LABEL_H 24
+#define LEVER_SIZE   ((SCREEN_H - TAB_H - TWIST_H - TWIST_LABEL_H - LEVER_MARGIN * 2) * 9 / 10)
+#define LEVER_X(s)   ((s)*SET_W + (SET_W - LEVER_SIZE) / 2)
+#define LEVER_Y      (TAB_H + TWIST_H + TWIST_LABEL_H + LEVER_MARGIN)
+#define TWIST_H      80
+#define TWIST_W      (SET_W - LEVER_MARGIN * 2)
+#define TWIST_X(s)   ((s)*SET_W + LEVER_MARGIN)
+#define TWIST_Y      (TAB_H + LEVER_MARGIN)
 
 // --- 画面モード ---
 enum AppMode { MODE_SETUP, MODE_SERVO, MODE_IMU };
@@ -59,52 +67,78 @@ void checkMaestro() {
 }
 
 // --- 描画ヘルパー ---
-void drawSlider(int idx, bool full) {
-  int tx = idx * SLOT_W + SLOT_W / 2 - SLIDER_W / 2;
-  int ty = TRACK_Y;
+
+// 十字レバー: chLR=左右軸, chUD=上下軸  (下部に配置)
+void drawLever(int s, bool full) {
+  int lx = LEVER_X(s), ly = LEVER_Y;
+  int cx = lx + LEVER_SIZE / 2, cy = ly + LEVER_SIZE / 2;
+  int chLR = s * 3 + 1, chUD = s * 3 + 2;
 
   if (full) {
-    M5.Display.fillRect(idx * SLOT_W, TAB_H, SLOT_W, SCREEN_H - TAB_H, TFT_BLACK);
-    M5.Display.setTextColor(TFT_LIGHTGREY);
+    M5.Display.fillRect(lx, ly, LEVER_SIZE, LEVER_SIZE, TFT_BLACK);
+    M5.Display.drawRoundRect(lx, ly, LEVER_SIZE, LEVER_SIZE, 12, TFT_DARKGREY);
+    M5.Display.drawLine(cx, ly + 8, cx, ly + LEVER_SIZE - 8, TFT_DARKGREY);
+    M5.Display.drawLine(lx + 8, cy, lx + LEVER_SIZE - 8, cy, TFT_DARKGREY);
+    M5.Display.setTextColor(TFT_DARKGREY);
     M5.Display.setTextSize(2);
-    M5.Display.setCursor(idx * SLOT_W + SLOT_W / 2 - 10, TAB_H + 8);
-    M5.Display.printf("S%d", idx + 1);
-    M5.Display.fillRoundRect(tx, ty, SLIDER_W, TRACK_H, 4, TFT_DARKGREY);
+    M5.Display.setCursor(lx + 4, ly + 4);
+    M5.Display.printf("SET%d", s + 1);
+  } else {
+    M5.Display.fillRect(lx + 1, ly + 1, LEVER_SIZE - 2, LEVER_SIZE - 2, TFT_BLACK);
+    M5.Display.drawLine(cx, ly + 8, cx, ly + LEVER_SIZE - 8, TFT_DARKGREY);
+    M5.Display.drawLine(lx + 8, cy, lx + LEVER_SIZE - 8, cy, TFT_DARKGREY);
   }
 
-  // ハンドル位置: angle -90 -> 下端, +90 -> 上端
-  float norm = (servoAngle[idx] + 90.0f) / 180.0f;   // 0.0(下) ~ 1.0(上)
-  int handleY = ty + (int)((1.0f - norm) * (TRACK_H - SLIDER_W));
+  // 描画はタッチ変位そのまま(右=正、上=正)
+  int range = LEVER_SIZE / 2 - 36;
+  int nx = cx + (int)(servoAngle[chLR] * range / 90.0f);
+  int ny = cy - (int)(servoAngle[chUD] * range / 90.0f);
+  M5.Display.fillCircle(nx, ny, 30, TFT_CYAN);
 
-  // ハンドル再描画（はみ出し分を含めてトラック全体を消去してから描く）
-  M5.Display.fillRect(tx - 4, ty, SLIDER_W + 8, TRACK_H, TFT_BLACK);
-  M5.Display.fillRoundRect(tx, ty, SLIDER_W, TRACK_H, 4, TFT_DARKGREY);
-  M5.Display.fillRoundRect(tx - 4, handleY, SLIDER_W + 8, SLIDER_W, 6, TFT_CYAN);
-
-  // 数値 + 0度ボタン
-  M5.Display.fillRect(idx * SLOT_W, TRACK_Y + TRACK_H, SLOT_W, SLIDER_BOTTOM, TFT_BLACK);
-  int labelY = TRACK_Y + TRACK_H + 16;
+  M5.Display.fillRect(lx, ly - 30, LEVER_SIZE, 28, TFT_BLACK);
   M5.Display.setTextColor(TFT_CYAN);
-  M5.Display.setTextSize(4);
-  M5.Display.setCursor(idx * SLOT_W + SLOT_W / 2 - 36, labelY);
-  M5.Display.printf("%4d", servoAngle[idx]);
+  M5.Display.setTextSize(2);
+  M5.Display.setCursor(lx + 4, ly - 26);
+  M5.Display.printf("LR:%4d  UD:%4d", servoAngle[chLR], servoAngle[chUD]);
+}
 
-  // 0度ボタン
-  int bx = idx * SLOT_W + 10;
-  int by = TRACK_Y + TRACK_H + 80;
-  int bw = SLOT_W - 20;
-  int bh = 60;
-  M5.Display.fillRoundRect(bx, by, bw, bh, 8, TFT_DARKGREY);
-  M5.Display.setTextColor(TFT_WHITE);
-  M5.Display.setTextSize(3);
-  M5.Display.setCursor(bx + bw / 2 - 18, by + 14);
-  M5.Display.print("0");
+// 旋回スライダ (横、上部に配置)
+void drawTwist(int s, bool full) {
+  int tx = TWIST_X(s), ty = TWIST_Y;
+  int chTW = s * 3;
+
+  if (full) {
+    M5.Display.fillRect(tx, ty, TWIST_W, TWIST_H, TFT_BLACK);
+    M5.Display.fillRoundRect(tx, ty + TWIST_H/2 - 8, TWIST_W, 16, 4, TFT_DARKGREY);
+    M5.Display.setTextColor(TFT_DARKGREY);
+    M5.Display.setTextSize(2);
+    M5.Display.setCursor(tx + 4, ty + 4);
+    M5.Display.print("TWIST");
+  } else {
+    M5.Display.fillRect(tx, ty, TWIST_W, TWIST_H, TFT_BLACK);
+    M5.Display.fillRoundRect(tx, ty + TWIST_H/2 - 8, TWIST_W, 16, 4, TFT_DARKGREY);
+  }
+
+  // ハンドル位置: angle -90(左)~+90(右)
+  float norm = (servoAngle[chTW] + 90.0f) / 180.0f;
+  int hx = tx + (int)(norm * (TWIST_W - TWIST_H));
+  M5.Display.fillRoundRect(hx, ty, TWIST_H, TWIST_H, 8, TFT_ORANGE);
+
+  M5.Display.setTextColor(TFT_ORANGE);
+  M5.Display.setTextSize(2);
+  M5.Display.setCursor(tx + TWIST_W / 2 - 24, ty + TWIST_H + 4);
+  M5.Display.printf("%4d", servoAngle[chTW]);
 }
 
 void drawAll() {
   M5.Display.fillScreen(TFT_BLACK);
   drawTabs(false, false);
-  for (int i = 0; i < NUM_SERVOS; i++) drawSlider(i, true);
+  // 中央区切り線
+  M5.Display.drawLine(SET_W, TAB_H, SET_W, SCREEN_H, TFT_DARKGREY);
+  for (int s = 0; s < 2; s++) {
+    drawLever(s, true);
+    drawTwist(s, true);
+  }
 }
 
 void handleTabTouch() {
@@ -134,51 +168,80 @@ void onImuDetected(int idx) {
   }
 }
 
-// --- タッチ処理 (ドラッグで微調整) ---
-static int  touchIdx   = -1;
-static int  touchPrevY = 0;
-static float touchAngle = 0.0f;  // float で累積
+// --- タッチ処理 ---
+// touchZone: 0=なし, 1=レバー(セット0), 2=レバー(セット1), 3=旋回(セット0), 4=旋回(セット1)
+static int   touchZone  = 0;
+static int   touchStartX = 0, touchStartY = 0;
+
+// タッチ離脱時にゼロ復帰
+void resetSet(int s) {
+  for (int c = s * 3; c < s * 3 + 3; c++) {
+    servoAngle[c] = 0;
+    setServo(c, 0);
+  }
+  drawLever(s, false);
+  drawTwist(s, false);
+}
 
 void handleTouch() {
   auto t = M5.Touch.getDetail();
 
   if (t.wasPressed()) {
-    int idx = t.x / SLOT_W;
-    if (idx >= 0 && idx < NUM_SERVOS) {
-      // 0度ボタン判定
-      int by = TRACK_Y + TRACK_H + 80;
-      if (t.y >= by && t.y <= by + 60) {
-        servoAngle[idx] = 0;
-        touchAngle = 0.0f;
-        setServo(idx, 0);
-        drawSlider(idx, false);
+    touchStartX = t.x;
+    touchStartY = t.y;
+    // レバー判定
+    for (int s = 0; s < 2; s++) {
+      int lx = LEVER_X(s), ly = LEVER_Y;
+      if (t.x >= lx && t.x <= lx + LEVER_SIZE && t.y >= ly && t.y <= ly + LEVER_SIZE) {
+        touchZone = 1 + s;
         return;
       }
-      touchIdx   = idx;
-      touchPrevY = t.y;
-      touchAngle = servoAngle[idx];
+      if (t.x >= TWIST_X(s) && t.x <= TWIST_X(s) + TWIST_W && t.y >= TWIST_Y && t.y <= TWIST_Y + TWIST_H + 24) {
+        touchZone = 3 + s;
+        return;
+      }
     }
+    touchZone = 0;
     return;
   }
 
-  if (!t.isPressed() || touchIdx < 0) {
-    touchIdx = -1;
+  if (t.wasReleased()) {
+    if (touchZone >= 1 && touchZone <= 2) resetSet(touchZone - 1);
+    else if (touchZone >= 3 && touchZone <= 4) {
+      int s = touchZone - 3;
+      servoAngle[s * 3] = 0;
+      setServo(s * 3, 0);
+      drawTwist(s, false);
+    }
+    touchZone = 0;
     return;
   }
 
-  int dy = touchPrevY - t.y;  // 上方向が正
-  if (dy == 0) return;
+  if (!t.isPressed() || touchZone == 0) return;
 
-  // TRACK_H ピクセルで 180度
-  touchAngle += dy * 180.0f / TRACK_H;
-  touchAngle  = constrain(touchAngle, -90.0f, 90.0f);
-  touchPrevY  = t.y;
+  int dx = t.x - touchStartX;  // 右が正
+  int dy = touchStartY - t.y;  // 上が正
 
-  int8_t angle = (int8_t)touchAngle;
-  if (angle != servoAngle[touchIdx]) {
-    servoAngle[touchIdx] = angle;
-    setServo(touchIdx, angle);
-    drawSlider(touchIdx, false);
+  if (touchZone <= 2) {
+    int s = touchZone - 1;
+    int chLR = s * 3 + 1, chUD = s * 3 + 2;
+    // LEVER_SIZE/2 ピクセルで 90度
+    int8_t aLR = (int8_t)constrain(dx * 90.0f / (LEVER_SIZE / 2), -90, 90);
+    int8_t aUD = (int8_t)constrain(dy * 90.0f / (LEVER_SIZE / 2), -90, 90);
+    bool changed = (aLR != servoAngle[chLR] || aUD != servoAngle[chUD]);
+    servoAngle[chLR] = aLR;
+    servoAngle[chUD] = aUD;
+    if (changed) { setServo(chLR, -aLR); setServo(chUD, aUD); drawLever(s, false); }  // LRはサーボ方向反転
+  } else {
+    int s = touchZone - 3;
+    int chTW = s * 3;
+    // 旋回は横スライダ: 右が正
+    int8_t aTW = (int8_t)constrain(dx * 90.0f / (TWIST_W / 2), -90, 90);
+    if (aTW != servoAngle[chTW]) {
+      servoAngle[chTW] = aTW;
+      setServo(chTW, -aTW);  // 旋回サーボ方向反転
+      drawTwist(s, false);
+    }
   }
 }
 
